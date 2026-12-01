@@ -5,11 +5,16 @@ Runs one DAG run in-process with dag.test(): no scheduler or webserver needed.
     python orchestration/run_dag_locally.py 2024-01-16 --no-simulate
 """
 import argparse
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "dags"))
+DAGS = Path(__file__).resolve().parent / "dags"
+# Airflow 3 only creates runs for DAGs it has parsed from its dags folder
+os.environ.setdefault("AIRFLOW__CORE__DAGS_FOLDER", str(DAGS))
+os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
+sys.path.insert(0, str(DAGS))
 
 from tlc_elt_daily import dag  # noqa: E402
 
