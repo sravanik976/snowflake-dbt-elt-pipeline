@@ -1,0 +1,11 @@
+snapshots:
+  - name: snap_taxi_zones
+    description: >
+      SCD Type 2 history of taxi zone attributes. A new row is opened whenever
+      the source updated_at moves forward for a location.
+    relation: ref('stg_tlc__taxi_zones')
+    config:
+      unique_key: location_id
+      strategy: timestamp
+      updated_at: updated_at
+      hard_deletes: invalidate

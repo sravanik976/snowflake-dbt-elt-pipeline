@@ -1,0 +1,96 @@
+version: 2
+
+models:
+  - name: fact_trips
+    description: One row per valid yellow taxi trip. Incremental, merged on trip_id.
+    columns:
+      - name: trip_id
+        data_tests: [unique, not_null]
+      - name: pickup_time_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_time')
+                field: time_key
+      - name: pickup_location_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_locations')
+                field: location_key
+      - name: dropoff_location_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_locations')
+                field: location_key
+      - name: payment_type_id
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5, 6]
+                quote: false
+      - name: vendor_id
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('vendors')
+                field: vendor_id
+              config:
+                severity: warn
+      - name: trip_distance_miles
+        data_tests: [not_negative]
+      - name: fare_amount
+        data_tests: [not_negative]
+      - name: total_amount
+        data_tests: [not_negative]
+      - name: trip_duration_minutes
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 1440
+      - name: passenger_count
+        data_tests:
+          - value_between:
+              arguments:
+                min_value: 0
+                max_value: 9
+              config:
+                severity: warn
+
+  - name: dim_locations
+    description: Taxi zones, SCD Type 2. location_key identifies one version of a zone.
+    data_tests:
+      - valid_scd2_windows:
+          arguments:
+            natural_key: location_id
+            valid_from: valid_from
+            valid_to: valid_to
+            is_current: is_current
+    columns:
+      - name: location_key
+        data_tests: [unique, not_null]
+      - name: location_id
+        data_tests: [not_null]
+
+  - name: dim_time
+    description: Hour-grain calendar dimension.
+    columns:
+      - name: time_key
+        data_tests: [unique, not_null]
+      - name: day_of_week
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7]
+                quote: false
+
+  - name: agg_daily_zone_demand
+    description: Daily demand and revenue per pickup zone.
+    columns:
+      - name: trip_count
+        data_tests: [not_null]
