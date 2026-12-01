@@ -1,0 +1,20 @@
+services:
+  source-db:
+    image: postgres:16
+    container_name: tlc-source-db
+    environment:
+      POSTGRES_USER: ${SOURCE_DB_USER:-tlc}
+      POSTGRES_PASSWORD: ${SOURCE_DB_PASSWORD:-tlc}
+      POSTGRES_DB: ${SOURCE_DB_NAME:-tlc_oltp}
+    ports:
+      - "${SOURCE_DB_PORT:-5433}:5432"
+    volumes:
+      - ./source_db:/docker-entrypoint-initdb.d:ro
+      - source-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SOURCE_DB_USER:-tlc} -d ${SOURCE_DB_NAME:-tlc_oltp}"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  source-db-data:
