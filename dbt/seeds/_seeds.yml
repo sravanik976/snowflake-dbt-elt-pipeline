@@ -1,0 +1,29 @@
+version: 2
+
+seeds:
+  - name: payment_types
+    description: TLC payment type codes, from the yellow trip record data dictionary.
+    config:
+      column_types:
+        payment_type_id: integer
+    columns:
+      - name: payment_type_id
+        data_tests: [unique, not_null]
+
+  - name: vendors
+    description: Technology providers (TPEP vendors) that submit trip records.
+    config:
+      column_types:
+        vendor_id: integer
+    columns:
+      - name: vendor_id
+        data_tests: [unique, not_null]
+
+  - name: rate_codes
+    description: Final rate code in effect at the end of the trip.
+    config:
+      column_types:
+        rate_code_id: integer
+    columns:
+      - name: rate_code_id
+        data_tests: [unique, not_null]

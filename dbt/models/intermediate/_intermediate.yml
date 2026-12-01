@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: int_trips__validated
+    description: Trips with derived duration/speed measures and data quality flags.
+    columns:
+      - name: trip_id
+        data_tests: [unique, not_null]
+      - name: is_valid_trip
+        data_tests: [not_null]
+
+unit_tests:
+  - name: test_trip_validation_flags
+    description: Negative fares, zero-length trips and missing zones are rejected; a normal trip is kept.
+    model: int_trips__validated
+    given:
+      - input: ref('stg_tlc__trips')
+        format: dict
+        rows:
+          - {trip_id: 1, pickup_at: "2024-01-10 08:00:00", dropoff_at: "2024-01-10 08:20:00", trip_distance_miles: 3.0, pickup_location_id: 161, dropoff_location_id: 236, fare_amount: 20.0, total_amount: 27.0, extra_amount: 0, mta_tax_amount: 0.5, tip_amount: 4.0, tolls_amount: 0, improvement_surcharge_amount: 1.0, congestion_surcharge_amount: 2.5, airport_fee_amount: 0}
+          - {trip_id: 2, pickup_at: "2024-01-10 09:00:00", dropoff_at: "2024-01-10 09:00:00", trip_distance_miles: 0.0, pickup_location_id: 161, dropoff_location_id: 161, fare_amount: 3.0, total_amount: 4.5, extra_amount: 0, mta_tax_amount: 0.5, tip_amount: 0, tolls_amount: 0, improvement_surcharge_amount: 1.0, congestion_surcharge_amount: 0, airport_fee_amount: 0}
+          - {trip_id: 3, pickup_at: "2024-01-10 10:00:00", dropoff_at: "2024-01-10 10:15:00", trip_distance_miles: 2.0, pickup_location_id: 161, dropoff_location_id: 236, fare_amount: -12.0, total_amount: -14.0, extra_amount: 0, mta_tax_amount: -0.5, tip_amount: 0, tolls_amount: 0, improvement_surcharge_amount: -1.0, congestion_surcharge_amount: -0.5, airport_fee_amount: 0}
+          - {trip_id: 4, pickup_at: "2024-01-10 11:00:00", dropoff_at: "2024-01-10 11:30:00", trip_distance_miles: 5.0, pickup_location_id: null, dropoff_location_id: 236, fare_amount: 25.0, total_amount: 30.0, extra_amount: 0, mta_tax_amount: 0.5, tip_amount: 0, tolls_amount: 0, improvement_surcharge_amount: 1.0, congestion_surcharge_amount: 2.5, airport_fee_amount: 0}
+    expect:
+      format: dict
+      rows:
+        - {trip_id: 1, is_valid_trip: true, avg_speed_mph: 9.0}
+        - {trip_id: 2, is_valid_trip: false, avg_speed_mph: null}
+        - {trip_id: 3, is_valid_trip: false, avg_speed_mph: 8.0}
+        - {trip_id: 4, is_valid_trip: false, avg_speed_mph: 10.0}
