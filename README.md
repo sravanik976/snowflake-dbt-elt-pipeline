@@ -3,8 +3,9 @@
 ![ci](https://github.com/sravanik976/snowflake-dbt-elt-pipeline/actions/workflows/ci.yml/badge.svg)
 
 An ELT pipeline that moves transactional trip data from an operational
-PostgreSQL database into Snowflake and models it into a star schema with dbt.
-The source data is the NYC TLC yellow taxi trip record set.
+PostgreSQL database into Snowflake and models it into a star schema with dbt,
+orchestrated daily with Apache Airflow. The source data is the NYC TLC yellow
+taxi trip record set.
 
 ```mermaid
 flowchart LR
@@ -27,6 +28,7 @@ flowchart LR
 | `extract/` | Incremental extractor: Postgres → Parquet → S3 (or local dir), plus the Snowflake `COPY INTO` step |
 | `snowflake/` | Warehouse/role setup, storage integration, stage and RAW tables, IAM policy |
 | `dbt/` | dbt Core project: staging, intermediate, marts, snapshot, seeds, tests |
+| `orchestration/` | Airflow DAG that runs extract → load → dbt daily |
 | `ci/` | DuckDB stand-in for `COPY INTO`, used by CI |
 | `.github/workflows/ci.yml` | Runs the whole pipeline end to end and `dbt test` on every push |
 
@@ -103,6 +105,42 @@ Run it once per day of the month to replay the month as daily batches.
 
 A trial account is enough. The warehouse is XS with 60 second auto-suspend.
 
+## Orchestration (Airflow)
+
+`orchestration/dags/tlc_elt_daily.py` runs the pipeline every day at 06:00 UTC:
+
+```
+simulate_source_day → extract_to_landing → load.choose_warehouse ─┬─ load.copy_into_duckdb ─────┐
+                                                                  └─ load.copy_into_snowflake ──┴→ transform:
+    source_freshness → dbt_seed → dbt_run_staging → dbt_snapshot → dbt_run_marts → dbt_test
+```
+
+- **Params**: `target` picks the warehouse (`ci` = DuckDB, `dev` = Snowflake) through a branch;
+  `simulate_source` inserts a simulated day of trips for the run's date (demo mode).
+- **Retries** with exponential backoff on every step except `dbt_test`, which is the quality gate:
+  a failed test fails the run and fires the failure callback.
+- **`max_active_runs=1`**: the extractor's watermarks are shared state, so two overlapping runs
+  would race on them. `catchup=False` for the same reason; history is replayed by the watermark,
+  not by backfilling dates.
+- **Ordering**: the zone snapshot reads the staging view, so staging is built before the
+  snapshot and the marts after it.
+- **Separate virtualenvs**: Airflow and dbt pin conflicting dependencies, so tasks run the
+  pipeline's own Python and dbt (`PIPELINE_PYTHON`, `DBT_BIN`) through `BashOperator`.
+
+Run it locally without a scheduler:
+
+```bash
+python -m venv .venv-airflow
+.venv-airflow/bin/pip install -r orchestration/requirements-airflow.txt \
+  --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.11.txt
+export AIRFLOW_HOME=$PWD/.airflow PIPELINE_PYTHON=$PWD/.venv/bin/python DBT_BIN=$PWD/.venv/bin/dbt
+.venv-airflow/bin/airflow db migrate
+.venv-airflow/bin/python orchestration/run_dag_locally.py 2024-01-15
+```
+
+Or with the UI: `.venv-airflow/bin/airflow standalone`, set the DAGs folder to
+`orchestration/dags` (`AIRFLOW__CORE__DAGS_FOLDER`), and trigger `tlc_elt_daily` with params.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push and pull request:
@@ -114,6 +152,9 @@ A trial account is enough. The warehouse is XS with 60 second auto-suspend.
    extract, `dbt snapshot`, incremental `dbt run`
 5. `dbt test`
 6. Asserts the zone change shows up as two versions in `dim_locations`
+
+A second job installs Airflow in its own virtualenv and runs the DAG with
+`dag.test()` for two consecutive days, with a zone reclassified in between.
 
 CI runs against DuckDB so it needs no credentials and costs nothing. The
 models use cross-database macros (`dbt.datediff`, `dbt.date_spine`,
@@ -155,7 +196,6 @@ filtered out.
 
 ## Possible extensions
 
-- Orchestrate with Airflow or Dagster instead of `make`
 - Snowpipe with S3 event notifications instead of a scheduled `COPY`
 - Run the dbt job against Snowflake from Actions on merge to `main` (prod target)
 - Handle hard deletes in the source (soft-delete flag or CDC with Debezium)

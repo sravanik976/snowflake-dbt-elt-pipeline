@@ -104,3 +104,63 @@ jobs:
             dbt/target/manifest.json
             dbt/logs/dbt.log
           if-no-files-found: ignore
+
+  airflow-dag:
+    # runs the same pipeline through the Airflow DAG (dag.test, no scheduler)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc
+          POSTGRES_PASSWORD: tlc
+          POSTGRES_DB: tlc_oltp
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc -d tlc_oltp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      SOURCE_DB_HOST: localhost
+      SOURCE_DB_PORT: "5433"
+      AIRFLOW_HOME: ${{ github.workspace }}/.airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements-ci.txt
+            orchestration/requirements-airflow.txt
+
+      - name: Install pipeline and Airflow in separate virtualenvs
+        run: |
+          python -m venv .venv-pipeline
+          .venv-pipeline/bin/pip install -r requirements-ci.txt
+          python -m venv .venv-airflow
+          .venv-airflow/bin/pip install -r orchestration/requirements-airflow.txt \
+            --constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.11.txt
+
+      - name: Create source schema and Airflow metadata DB
+        run: |
+          PGPASSWORD=tlc psql -h localhost -p 5433 -U tlc -d tlc_oltp -f source_db/01_schema.sql
+          .venv-airflow/bin/airflow db migrate
+
+      - name: DAG run for 2024-01-15
+        run: |
+          PIPELINE_PYTHON=$PWD/.venv-pipeline/bin/python DBT_BIN=$PWD/.venv-pipeline/bin/dbt \
+            .venv-airflow/bin/python orchestration/run_dag_locally.py 2024-01-15
+
+      - name: DAG run for 2024-01-16 after a zone reclassification
+        run: |
+          .venv-pipeline/bin/python scripts/rezone.py --location-id 246 --service-zone "Boro Zone"
+          PIPELINE_PYTHON=$PWD/.venv-pipeline/bin/python DBT_BIN=$PWD/.venv-pipeline/bin/dbt \
+            .venv-airflow/bin/python orchestration/run_dag_locally.py 2024-01-16
