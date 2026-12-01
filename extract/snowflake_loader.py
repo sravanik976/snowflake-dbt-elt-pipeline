@@ -56,3 +56,12 @@ def copy_into_raw(tables: list[str]) -> dict[str, int]:
             loaded[t] = n
             log.info("COPY %s: %d file(s), %d row(s)", t, len(results), n)
     return loaded
+
+
+if __name__ == "__main__":
+    # load step on its own, e.g. as a separate Airflow task after extraction
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s - %(message)s")
+    copy_into_raw(["taxi_zones", "trips"])

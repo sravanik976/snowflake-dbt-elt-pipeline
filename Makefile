@@ -1,7 +1,7 @@
 DAY ?= 2024-01-15
 TRIPS ?= 20000
 
-.PHONY: up down source extract load-snowflake load-local dbt-ci dbt-dev test clean
+.PHONY: up down source extract load-snowflake load-local dbt-ci dbt-dev airflow-run test clean
 
 up:
 	docker compose up -d
@@ -30,6 +30,10 @@ dbt-ci:
 
 dbt-dev:
 	cd dbt && DBT_TARGET=dev dbt build --profiles-dir .
+
+# one Airflow DAG run in-process (dag.test); needs the Airflow venv, see orchestration/
+airflow-run:
+	python orchestration/run_dag_locally.py $(DAY)
 
 test:
 	pytest -q
