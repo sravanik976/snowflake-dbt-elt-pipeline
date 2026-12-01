@@ -1,0 +1,106 @@
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tlc
+          POSTGRES_PASSWORD: tlc
+          POSTGRES_DB: tlc_oltp
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U tlc -d tlc_oltp"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      SOURCE_DB_HOST: localhost
+      SOURCE_DB_PORT: "5433"
+      SOURCE_DB_NAME: tlc_oltp
+      SOURCE_DB_USER: tlc
+      SOURCE_DB_PASSWORD: tlc
+      LANDING_URI: ./data/landing
+      STATE_URI: ./data/state/watermarks.json
+      DBT_TARGET: ci
+      DUCKDB_PATH: ../data/ci.duckdb
+      DBT_PROFILES_DIR: .
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-ci.txt
+
+      - name: Unit tests (extractor)
+        run: pytest -q
+
+      - name: Create source schema
+        run: PGPASSWORD=tlc psql -h localhost -p 5433 -U tlc -d tlc_oltp -f source_db/01_schema.sql
+
+      - name: Day 1 - load source, extract, land in warehouse
+        run: |
+          python scripts/load_source.py --date 2024-01-15 --synthetic --trips 5000
+          python -m extract.run
+          python ci/copy_into_duckdb.py --landing ./data/landing --db ./data/ci.duckdb
+
+      - name: Day 1 - dbt build
+        working-directory: dbt
+        run: dbt build
+
+      - name: Day 2 - new trips, late corrections, zone reclassification
+        run: |
+          python scripts/load_source.py --date 2024-01-16 --synthetic --trips 5000 --correct-pct 0.01
+          python scripts/rezone.py --location-id 246 --service-zone "Boro Zone"
+          python -m extract.run
+          python ci/copy_into_duckdb.py --landing ./data/landing --db ./data/ci.duckdb
+
+      - name: Day 2 - incremental run + snapshot
+        working-directory: dbt
+        run: |
+          dbt seed
+          dbt snapshot
+          dbt run
+
+      - name: dbt test
+        working-directory: dbt
+        run: dbt test
+
+      - name: Check SCD2 history was captured
+        run: |
+          python - <<'EOF'
+          import duckdb
+          con = duckdb.connect("data/ci.duckdb", read_only=True)
+          rows = con.execute(
+              "select service_zone, is_current from main_marts.dim_locations "
+              "where location_id = 246 order by valid_from").fetchall()
+          print(rows)
+          assert rows == [("Yellow Zone", False), ("Boro Zone", True)], rows
+          EOF
+
+      - name: Upload dbt artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dbt-target
+          path: |
+            dbt/target/run_results.json
+            dbt/target/manifest.json
+            dbt/logs/dbt.log
+          if-no-files-found: ignore
